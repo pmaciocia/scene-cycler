@@ -1,4 +1,4 @@
-"""Shared fixtures: a living room with three lights, an indicator LED and three scenes."""
+"""Shared fixtures: a living room with its lights, a helper, a blind and scenes."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from datetime import timedelta
 from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
+from homeassistant.components.cover import CoverEntityFeature
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import (
@@ -24,20 +25,29 @@ from pytest_homeassistant_custom_component.common import (
 from custom_components.scene_cycler.const import (
     CONF_AREA,
     CONF_DEFAULT_SCENE,
+    CONF_ROOM_SCOPE,
     CONF_SCENES,
     DEFAULT_OPTIONS,
     DOMAIN,
+    MINOR_VERSION,
+    SCOPE_SCENES,
     SETTLE,
 )
 
 CEILING = "light.ceiling"
 LAMP = "light.lamp"
 LED = "light.switch_led"
+HALL = "light.hall"  # not in the area
+# Not a switch: setting up a room replaces the fake switch services with real ones.
+TV = "input_boolean.tv"
+BLIND = "cover.blind"
 
 BRIGHT = "scene.bright"
 EVENING = "scene.evening"
 NIGHT = "scene.night"
 SLEEP = "scene.sleep"  # off scene: everything off but the lamp at 1
+STALE = "scene.stale"  # saved while the ceiling was unavailable
+MOVIE = "scene.movie"  # the lamp and the hall, the TV helper on and the blind down
 
 
 @pytest.fixture(autouse=True)
@@ -64,7 +74,39 @@ def light_calls(hass: HomeAssistant) -> list[ServiceCall]:
 
     hass.services.async_register("light", "turn_on", turn_on)
     hass.services.async_register("light", "turn_off", turn_off)
+
+    async def switch(call: ServiceCall) -> None:
+        for entity_id in cv.ensure_list(call.data[ATTR_ENTITY_ID]):
+            hass.states.async_set(entity_id, call.service.removeprefix("turn_"))
+
+    hass.services.async_register("input_boolean", "turn_on", switch)
+    hass.services.async_register("input_boolean", "turn_off", switch)
+
+    async def set_position(call: ServiceCall) -> None:
+        for entity_id in cv.ensure_list(call.data[ATTR_ENTITY_ID]):
+            set_cover(hass, call.data.get("position", 0), entity_id=entity_id)
+
+    hass.services.async_register("cover", "set_cover_position", set_position)
+    hass.services.async_register("cover", "close_cover", set_position)
     return calls
+
+
+def set_cover(
+    hass: HomeAssistant,
+    position: int,
+    state: str | None = None,
+    entity_id: str = BLIND,
+) -> None:
+    hass.states.async_set(
+        entity_id,
+        state or ("open" if position else "closed"),
+        {
+            "current_position": position,
+            "supported_features": CoverEntityFeature.OPEN
+            | CoverEntityFeature.CLOSE
+            | CoverEntityFeature.SET_POSITION,
+        },
+    )
 
 
 @pytest.fixture
@@ -94,8 +136,9 @@ async def area(hass: HomeAssistant, light_calls) -> str:
         original_name="LED",
     )
 
-    for light in (CEILING, LAMP, LED):
-        hass.states.async_set(light, "off")
+    for entity_id in (CEILING, LAMP, LED, HALL, TV):
+        hass.states.async_set(entity_id, "off")
+    set_cover(hass, 100)
 
     assert await async_setup_component(
         hass,
@@ -129,6 +172,24 @@ async def area(hass: HomeAssistant, light_calls) -> str:
                         LAMP: {"state": "on", "brightness": 1},
                     },
                 },
+                {
+                    "id": "stale",
+                    "name": "Stale",
+                    "entities": {
+                        CEILING: "unavailable",
+                        LAMP: {"state": "on", "brightness": 120},
+                    },
+                },
+                {
+                    "id": "movie",
+                    "name": "Movie",
+                    "entities": {
+                        LAMP: {"state": "on", "brightness": 30},
+                        HALL: {"state": "on", "brightness": 60},
+                        TV: "on",
+                        BLIND: {"state": "closed", "current_position": 0},
+                    },
+                },
             ]
         },
     )
@@ -151,6 +212,27 @@ async def setup_room(
             **options,
         },
         unique_id=area_id,
+        minor_version=MINOR_VERSION,
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+async def setup_scenes_room(hass: HomeAssistant, **options: Any) -> MockConfigEntry:
+    """A room that's what its scenes set, with the same entity ids as setup_room's."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Living Room",
+        data={CONF_ROOM_SCOPE: SCOPE_SCENES},
+        options={
+            **DEFAULT_OPTIONS,
+            CONF_SCENES: [EVENING, MOVIE],
+            CONF_DEFAULT_SCENE: EVENING,
+            **options,
+        },
+        minor_version=MINOR_VERSION,
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)

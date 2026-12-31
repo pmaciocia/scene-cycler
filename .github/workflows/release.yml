@@ -31,6 +31,13 @@ jobs:
             echo "No CHANGELOG.md section for ${GITHUB_REF_NAME#v}"
             exit 1
           fi
-      - run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md
+      # A version like 0.2.0b1 is a prerelease, which HACS only offers to people
+      # who've asked for them.
+      - run: |
+          prerelease=()
+          if [[ "${GITHUB_REF_NAME#v}" =~ [a-z] ]]; then
+            prerelease=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md "${prerelease[@]}"
         env:
           GH_TOKEN: ${{ github.token }}

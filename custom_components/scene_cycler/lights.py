@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection, Iterable
 import re
 
 from homeassistant.const import ATTR_ENTITY_ID
@@ -9,7 +10,7 @@ from homeassistant.core import HomeAssistant, State, split_entity_id
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .const import INDICATOR_WORDS
-from .matching import LIGHT
+from .matching import LIGHT, Target, scene_targets
 
 # Scenes made in the scene editor or scenes.yaml live on this entity platform,
 # stored in hass.data by the `homeassistant` scene platform. Each entity holds
@@ -49,6 +50,27 @@ def group_members(hass: HomeAssistant, entity_id: str) -> list[str]:
         if isinstance(members, (list, tuple)) and members:
             return [m for m in members if isinstance(m, str)]
     return []
+
+
+def read_targets(
+    hass: HomeAssistant, scene_id: str, domains: Collection[str]
+) -> dict[str, Target | None] | None:
+    """What a scene wants its entities in `domains` to be, or None if it can't be read."""
+    if (states := scene_states(hass, scene_id)) is None:
+        return None
+    return scene_targets(states, lambda e: group_members(hass, e), domains)
+
+
+def scene_entities(
+    hass: HomeAssistant, scenes: Iterable[str], domains: Collection[str]
+) -> set[str]:
+    """Everything these scenes set in `domains`, with light groups expanded."""
+    return {
+        entity_id
+        for scene in scenes
+        for entity_id, target in (read_targets(hass, scene, domains) or {}).items()
+        if target is not None
+    }
 
 
 def expand(hass: HomeAssistant, entity_ids: set[str]) -> set[str]:
@@ -100,11 +122,11 @@ def room_lights(hass: HomeAssistant, area_id: str, excluded: list[str]) -> set[s
     return expand(hass, area_lights(hass, area_id)) - set(excluded)
 
 
-def suggested_excludes(hass: HomeAssistant, area_id: str) -> list[str]:
-    """Lights in the area whose names end like an indicator's ("... LED", "... Backlight")."""
+def suggested_excludes(hass: HomeAssistant, entity_ids: Iterable[str]) -> list[str]:
+    """Those of the entities whose names end like an indicator's ("... LED", "... Backlight")."""
     entity_registry = er.async_get(hass)
     suggestions = []
-    for entity_id in expand(hass, area_lights(hass, area_id)):
+    for entity_id in entity_ids:
         entry = entity_registry.async_get(entity_id)
         state = hass.states.get(entity_id)
         names = [
