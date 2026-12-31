@@ -60,4 +60,6 @@ For a regression test, check that it fails on the old code (`git stash -- custom
 2. Add a `## <version>` section at the top of `CHANGELOG.md`, written for users: what they'll notice, not the implementation.
 3. Commit, then `git tag -a vX.Y.Z -m vX.Y.Z && git push origin main vX.Y.Z`.
 
+For a beta, use a version like `0.2.0b1` and push the tag from its branch: `release.yml` marks any version with a letter in it as a prerelease. For the final release, rename its changelog section to the final version and drop the note about it being a beta.
+
 `release.yml` checks that the tag matches the manifest and creates the GitHub release from the changelog section; HACS installs from releases. `validate.yml` runs the HACS check (it needs the repo topics), hassfest, ruff and pytest.

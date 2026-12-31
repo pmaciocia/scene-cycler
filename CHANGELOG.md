@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.2.0b1
+
+A beta, for trying these changes before 0.2.0. HACS only offers it if you turn on pre-releases for Scene Cycler.
 
 Thanks to [@pelson](https://github.com/pelson), who proposed all of these ([#1](https://github.com/pmaciocia/scene-cycler/issues/1)). Existing rooms keep their settings, and the new options are off unless you turn them on.
 
