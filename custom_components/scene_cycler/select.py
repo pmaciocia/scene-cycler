@@ -81,6 +81,8 @@ class SceneSelect(_RoomSceneSelect):
     """The scene the room is showing, or Off / Manual. Choosing one applies it."""
 
     _carries_actions = True
+    # Moves with every small change to a light, so keep it out of the history.
+    _unrecorded_attributes = frozenset({"scores"})
 
     @property
     def options(self) -> list[str]:
@@ -96,7 +98,11 @@ class SceneSelect(_RoomSceneSelect):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         current = self.room.current
-        return {"scene_entity_id": current if current in self.room.scenes else None}
+        return {
+            "scene_entity_id": current if current in self.room.scenes else None,
+            "closest_scene": self.room.closest,
+            "scores": self.room.scores,
+        }
 
     async def async_select_option(self, option: str) -> None:
         if option == OFF:

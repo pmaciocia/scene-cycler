@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Scene Cycler is a Home Assistant custom integration, distributed through HACS. Each config entry is one room: an ordered list of HA scenes, a default, an optional off scene, and the room's lights. It cycles a room through its scenes and detects when the lights are changed outside them. The README covers user-facing behaviour; this file covers what you need to change the code safely.
+Scene Cycler is a Home Assistant custom integration, distributed through HACS. Each config entry is one room: an ordered list of HA scenes, a default, an optional off scene, and what makes up the room (an area's lights, or whatever its scenes set). It cycles a room through its scenes and detects when the lights are changed outside them. The README covers user-facing behaviour; this file covers what you need to change the code safely.
 
 ## Commands
 
@@ -20,21 +20,26 @@ The `pytest-homeassistant-custom-component` version follows HA releases, so the 
 
 | File | Role |
 |---|---|
-| `matching.py` | Pure logic with no `hass`: `scene_targets` (group expansion), `room_targets` (unlisted room lights = off), `differences` (on/off + brightness within tolerance), `cycle_step` (next/previous, off-in-cycle). Unit-tested in `tests/test_matching.py`. |
+| `matching.py` | Pure logic with no `hass`: `scene_targets` (group expansion), `room_targets` (unlisted room lights = off), `distance` (one entity, 0 = match), `differences` and `score` built on it, `closest_scene`, `cycle_step` (next/previous, off-in-cycle, ladder). Unit-tested in `tests/test_matching.py`. |
+| `transit.py` | `Transit`: which entities are still on their way to what was last applied. Pure logic too, tested in `tests/test_transit.py`. |
 | `lights.py` | Reading HA: `scene_states` (scene internals, see below), group members, area lights (direct or via device), indicator-name exclude suggestions. |
 | `room.py` | `Room`, the per-entry coordinator. It holds `current` / `last_scene` / `default`, applies scenes, listens for light changes, decides what the room is showing, persists the default (`Store`), and raises the repair issue. Everything else reads from it. |
 | `select.py` / `switch.py` / `binary_sensor.py` / `button.py` | Thin entities over `Room`, refreshed through `room.async_add_listener`. |
 | `services.py` | `next` / `previous` / `apply_default` / `turn_off` / `set_default`. |
-| `config_flow.py` | Two-step config and options flows (scenes → default/excludes/tolerance). The area is in `entry.data` and is the unique ID (one room per area); everything else is in `entry.options`. |
+| `config_flow.py` | Config flow (scope → scenes → default/excludes/tolerances) and options flow (the last two). `entry.data` has the scope and, for an area room, the area, which is the unique ID (one room per area); everything else is in `entry.options`. |
 
 `strings.json` and `translations/en.json` are kept identical: copy one over the other after editing.
 
 ## Things that aren't obvious
 
 - **Reading scene targets uses HA internals.** HA has no public API for what a scene sets. `lights.scene_states` reads `hass.data["homeassistant_scene"].entities[id].scene_config.states` and checks every step of that shape. If anything is off it returns `None` and the room raises the `unreadable_scenes` repair issue. Never guess targets. Only `homeassistant`-platform scenes (scene editor or `scenes.yaml`) work; the config flow's scene selector filters on that. The manifest depends on `scene` so the platform loads first.
-- **Unlisted room lights are off.** A scene "matches" only if room lights it doesn't mention are off. `async_apply` turns those lights off alongside `scene.turn_on`, unless the scene's targets can't be read: then it applies the scene alone, so the turn-off doesn't race the scene turning lights on.
-- **Comparison is on/off + brightness only.** Colour is deliberately ignored, a user decision to avoid false `Manual` states from bulb rounding. Unavailable/unknown lights are skipped.
-- **Timing.** Light changes are debounced by `SETTLE` (2 s; Z2M reports one attribute per update). After the room applies something itself (`_show`), it keeps showing that scene until the lights match it or `APPLY_TIMEOUT` (10 s, plus any transition) passes (`_applied` / `_applied_until`). This came from real Zigbee lag: without it, quick presses repeated or skipped scenes. A test that moves the lights must call `settle()` (or tick past `APPLY_TIMEOUT`) before asserting what the room shows.
+- **Two kinds of room** (`room_scope`; `Room.by_area`). An area room is its area's lights, and is the default; entries from before the choice existed have no `room_scope`. A scenes room is whatever its scenes set, has no area or unique ID, never turns off what a scene doesn't list, and if it has an off scene is off only when that matches.
+- **Adding an option**: give it a default in `DEFAULT_OPTIONS` that keeps today's behaviour, and bump `MINOR_VERSION` in `const.py` so `async_migrate_entry` fills it in.
+- **In an area room, unlisted room lights are off.** A scene "matches" only if room lights it doesn't mention are off. `async_apply` turns those lights off alongside `scene.turn_on`, unless the scene's targets can't be read: then it applies the scene alone, so the turn-off doesn't race the scene turning lights on.
+- **A target of `None` means "leave alone"**: the entity was unavailable when the scene was saved, and HA skips it. It isn't the same as unlisted.
+- **Switches and covers are opt-in per room**, so existing rooms don't start comparing things they ignored. `Room.domains` is what's compared. They're only matched: in an area room, off still means the lights.
+- **Comparison is on/off + brightness only** (position and tilt for covers). Colour is deliberately ignored, a user decision to avoid false `Manual` states from bulb rounding. Unavailable/unknown lights are skipped.
+- **Timing.** Light changes are debounced by `SETTLE` (2 s; Z2M reports one attribute per update). After the room applies something itself (`_show`), a `Transit` waits for each entity until it reaches its target or `APPLY_TIMEOUT` passes (10 s; 90 s for covers; plus any transition). Entities on their way aren't differences, and presses step on from what was applied. This came from real Zigbee lag: without it, quick presses repeated or skipped scenes. Entities already at their target count as arrived, as they may never report a change, unless they were still following the previous command. If the scene can't be read, the whole room is waited for. A test that moves the lights must call `settle()` before asserting what the room shows.
 - **Match order** in `Room._match`: the current scene if it still matches → all lights off → the off scene → the scenes in list order → `Manual`. The current scene comes first so that a cycle scene which turns everything off isn't overridden by `Off`.
 - **Default persistence.** An automation-set default survives restarts via `Store` (`default`, `configured_default`). Changing the default in the options flow overrides it. `_async_save` saves immediately rather than with a delay, because a delayed save was lost on reload.
 - **Actions are registered integration-wide**, with `service.async_register_platform_entity_service` in `async_setup`. Per-platform registration would bind them to whichever room loaded last. They reach every select of this integration, so a device or area target hits both of a room's selects. `_carries_actions` makes only the scene select act.
@@ -45,7 +50,7 @@ The `pytest-homeassistant-custom-component` version follows HA releases, so the 
 
 ## Tests
 
-`tests/conftest.py` builds a Living Room area with `light.ceiling`, `light.lamp`, and `light.switch_led` (in the area via its device, as the UniFi LEDs are). It adds scenes Bright / Evening / Night and an off scene Sleep. Fake `light.turn_on/off` services set state like a real bulb would. `setup_room(hass, area, **options)` creates an entry, and `settle(hass, freezer)` lets the room re-evaluate. For slow or unresponsive lights, re-register the light services as no-ops (`lights_ignore_commands` in `test_room.py`).
+`tests/conftest.py` builds a Living Room area with `light.ceiling`, `light.lamp`, and `light.switch_led` (in the area via its device, as the UniFi LEDs are). It adds scenes Bright / Evening / Night, an off scene Sleep, Stale (saved with the ceiling unavailable) and Movie (which also sets a light outside the area, an `input_boolean` and a cover). Fake light, `input_boolean` and cover services set state like the real thing would; `switch` can't be faked, because setting up a room registers the real services. `setup_room(hass, area, **options)` creates an area room, `setup_scenes_room(hass, **options)` a scenes room, and `settle(hass, freezer)` lets the room re-evaluate. For slow or unresponsive lights, use `lights_ignore_commands` in `test_room.py`, for all of them or just some.
 
 For a regression test, check that it fails on the old code (`git stash -- custom_components`, run it, `git stash pop`). Commit or stash test edits first, so you don't lose them while switching code.
 

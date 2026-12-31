@@ -3,21 +3,39 @@
     "step": {
       "user": {
         "title": "Add a room",
-        "description": "Pick the room's area and the scenes to cycle through, in order. Only scenes made in the scene editor (or scenes.yaml) can be used, because the integration reads what they set the lights to.",
+        "description": "Name the room, and choose what it's made of. This can't be changed later.",
         "data": {
           "name": "Name",
+          "room_scope": "The room is"
+        },
+        "data_description": {
+          "room_scope": "For one room, choose its area's lights: scenes also turn off lights in the area that they don't set. For something that spans areas, such as a floor or the whole house, choose what its scenes set: scenes then change only what they list."
+        }
+      },
+      "scenes": {
+        "title": "Scenes",
+        "description": "Pick the scenes to cycle through, in order. Only scenes made in the scene editor (or scenes.yaml) can be used, because the integration reads what they set the lights to.",
+        "data": {
           "area": "Area",
           "scenes": "Scenes to cycle through",
           "off_scene": "Off scene",
           "include_off": "Include off in the cycle",
-          "follow_default": "Follow default changes"
+          "wrap": "Wrap round",
+          "follow_default": "Follow default changes",
+          "step_from_closest": "Step on from the closest scene",
+          "compare_switches": "Compare switches",
+          "compare_covers": "Compare covers"
         },
         "data_description": {
           "area": "The room's lights are this area's lights, with light groups expanded to their members.",
-          "scenes": "Next and previous step through these in this order, wrapping round.",
-          "off_scene": "Applied to turn the room off. Leave empty to turn off all of the room's lights instead. It can't also be one of the scenes to cycle through.",
-          "include_off": "Off comes after a full lap of the scenes, just before the default comes round again. Useful for rooms with a single button.",
-          "follow_default": "When the default changes while the room is showing the old default, switch to the new one straight away. Otherwise a new default only takes effect the next time it's applied."
+          "scenes": "Next and previous step through these in this order.",
+          "off_scene": "Applied to turn the room off. Leave empty to turn off all of the room's lights instead (and its switches, if the room is what its scenes set and they're compared). It can't also be one of the scenes to cycle through.",
+          "include_off": "Off comes after a full lap of the scenes, just before the default comes round again. Useful for rooms with a single button. If the cycle doesn't wrap round, off comes before the first scene instead.",
+          "wrap": "Go back to the first scene after the last. Turn this off for up and down buttons: next then stops at the last scene, and previous at the first (or at off, if it's in the cycle).",
+          "follow_default": "When the default changes while the room is showing the old default, switch to the new one straight away. Otherwise a new default only takes effect the next time it's applied.",
+          "step_from_closest": "After the lights were changed outside a scene, next and previous step on from the scene the room is closest to. Otherwise, or if it isn't close to any, they apply the default.",
+          "compare_switches": "Also check the switches and toggle helpers that the scenes set, for example lights on a relay. The room shows Manual if one doesn't match.",
+          "compare_covers": "Also check the position and tilt of the covers that the scenes set. The room shows Manual if one doesn't match."
         }
       },
       "room": {
@@ -26,12 +44,34 @@
         "data": {
           "default_scene": "Default scene",
           "excluded_lights": "Lights to leave out",
-          "brightness_tolerance": "Brightness tolerance"
+          "brightness_tolerance": "Brightness tolerance",
+          "position_tolerance": "Position tolerance",
+          "closest_threshold": "Closest scene threshold"
         },
         "data_description": {
           "default_scene": "Applied when the room is turned on, and by the first press after the lights were changed outside a scene. Automations can change it.",
           "excluded_lights": "Lights in the area that aren't room lighting, such as indicator LEDs. Ones that look like indicators are suggested.",
-          "brightness_tolerance": "How far a light's brightness can be from the scene's and still count as matching."
+          "brightness_tolerance": "How far a light's brightness can be from the scene's and still count as matching.",
+          "position_tolerance": "How far a cover's position or tilt can be from the scene's and still count as matching.",
+          "closest_threshold": "How different the room can be from a scene and still count as close to it: 0 is an exact match, 1 is everything wrong. Used for the closest_scene attribute and for stepping on from the closest scene."
+        }
+      },
+      "scenes_room": {
+        "title": "Default and exclusions",
+        "description": "Everything the scenes set, apart from anything excluded here, makes up the room. A scene changes only what it lists, and only that has to match for the room to count as showing it.",
+        "data": {
+          "default_scene": "Default scene",
+          "excluded_lights": "Entities to leave out",
+          "brightness_tolerance": "Brightness tolerance",
+          "position_tolerance": "Position tolerance",
+          "closest_threshold": "Closest scene threshold"
+        },
+        "data_description": {
+          "default_scene": "Applied when the room is turned on, and by the first press after the lights were changed outside a scene. Automations can change it.",
+          "excluded_lights": "Entities that shouldn't be compared, such as indicator LEDs. The scenes still set them. Ones that look like indicators are suggested.",
+          "brightness_tolerance": "How far a light's brightness can be from the scene's and still count as matching.",
+          "position_tolerance": "How far a cover's position or tilt can be from the scene's and still count as matching.",
+          "closest_threshold": "How different the room can be from a scene and still count as close to it: 0 is an exact match, 1 is everything wrong. Used for the closest_scene attribute and for stepping on from the closest scene."
         }
       }
     },
@@ -51,13 +91,21 @@
           "scenes": "Scenes to cycle through",
           "off_scene": "Off scene",
           "include_off": "Include off in the cycle",
-          "follow_default": "Follow default changes"
+          "wrap": "Wrap round",
+          "follow_default": "Follow default changes",
+          "step_from_closest": "Step on from the closest scene",
+          "compare_switches": "Compare switches",
+          "compare_covers": "Compare covers"
         },
         "data_description": {
-          "scenes": "Next and previous step through these in this order, wrapping round.",
-          "off_scene": "Applied to turn the room off. Leave empty to turn off all of the room's lights instead. It can't also be one of the scenes to cycle through.",
-          "include_off": "Off comes after a full lap of the scenes, just before the default comes round again. Useful for rooms with a single button.",
-          "follow_default": "When the default changes while the room is showing the old default, switch to the new one straight away. Otherwise a new default only takes effect the next time it's applied."
+          "scenes": "Next and previous step through these in this order.",
+          "off_scene": "Applied to turn the room off. Leave empty to turn off all of the room's lights instead (and its switches, if the room is what its scenes set and they're compared). It can't also be one of the scenes to cycle through.",
+          "include_off": "Off comes after a full lap of the scenes, just before the default comes round again. Useful for rooms with a single button. If the cycle doesn't wrap round, off comes before the first scene instead.",
+          "wrap": "Go back to the first scene after the last. Turn this off for up and down buttons: next then stops at the last scene, and previous at the first (or at off, if it's in the cycle).",
+          "follow_default": "When the default changes while the room is showing the old default, switch to the new one straight away. Otherwise a new default only takes effect the next time it's applied.",
+          "step_from_closest": "After the lights were changed outside a scene, next and previous step on from the scene the room is closest to. Otherwise, or if it isn't close to any, they apply the default.",
+          "compare_switches": "Also check the switches and toggle helpers that the scenes set, for example lights on a relay. The room shows Manual if one doesn't match.",
+          "compare_covers": "Also check the position and tilt of the covers that the scenes set. The room shows Manual if one doesn't match."
         }
       },
       "room": {
@@ -66,18 +114,48 @@
         "data": {
           "default_scene": "Default scene",
           "excluded_lights": "Lights to leave out",
-          "brightness_tolerance": "Brightness tolerance"
+          "brightness_tolerance": "Brightness tolerance",
+          "position_tolerance": "Position tolerance",
+          "closest_threshold": "Closest scene threshold"
         },
         "data_description": {
           "default_scene": "Saving a different default here replaces one set by an automation.",
           "excluded_lights": "Lights in the area that aren't room lighting, such as indicator LEDs.",
-          "brightness_tolerance": "How far a light's brightness can be from the scene's and still count as matching."
+          "brightness_tolerance": "How far a light's brightness can be from the scene's and still count as matching.",
+          "position_tolerance": "How far a cover's position or tilt can be from the scene's and still count as matching.",
+          "closest_threshold": "How different the room can be from a scene and still count as close to it: 0 is an exact match, 1 is everything wrong. Used for the closest_scene attribute and for stepping on from the closest scene."
+        }
+      },
+      "scenes_room": {
+        "title": "Default and exclusions",
+        "description": "Everything the scenes set, apart from anything excluded here, makes up the room. A scene changes only what it lists, and only that has to match for the room to count as showing it.",
+        "data": {
+          "default_scene": "Default scene",
+          "excluded_lights": "Entities to leave out",
+          "brightness_tolerance": "Brightness tolerance",
+          "position_tolerance": "Position tolerance",
+          "closest_threshold": "Closest scene threshold"
+        },
+        "data_description": {
+          "default_scene": "Saving a different default here replaces one set by an automation.",
+          "excluded_lights": "Entities that shouldn't be compared, such as indicator LEDs. The scenes still set them.",
+          "brightness_tolerance": "How far a light's brightness can be from the scene's and still count as matching.",
+          "position_tolerance": "How far a cover's position or tilt can be from the scene's and still count as matching.",
+          "closest_threshold": "How different the room can be from a scene and still count as close to it: 0 is an exact match, 1 is everything wrong. Used for the closest_scene attribute and for stepping on from the closest scene."
         }
       }
     },
     "error": {
       "no_scenes": "Pick at least one scene.",
       "off_scene_in_cycle": "The off scene can't also be one of the scenes to cycle through."
+    }
+  },
+  "selector": {
+    "room_scope": {
+      "options": {
+        "area": "Its area's lights",
+        "scenes": "What its scenes set"
+      }
     }
   },
   "entity": {

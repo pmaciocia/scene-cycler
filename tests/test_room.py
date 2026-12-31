@@ -4,30 +4,44 @@ from __future__ import annotations
 
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
-from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant, ServiceCall
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.helpers import (
+    config_validation as cv,
+    entity_registry as er,
+    issue_registry as ir,
+)
 import pytest
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.scene_cycler.const import (
     APPLY_TIMEOUT,
+    CONF_CLOSEST_THRESHOLD,
+    CONF_COMPARE_COVERS,
+    CONF_COMPARE_SWITCHES,
     CONF_DEFAULT_SCENE,
     CONF_FOLLOW_DEFAULT,
     CONF_INCLUDE_OFF,
     CONF_OFF_SCENE,
     CONF_SCENES,
+    CONF_STEP_FROM_CLOSEST,
+    CONF_WRAP,
     DOMAIN,
 )
 
 from conftest import (
+    BLIND,
     BRIGHT,
     CEILING,
     EVENING,
     LAMP,
     LED,
+    MOVIE,
     NIGHT,
     SLEEP,
+    STALE,
+    TV,
+    set_cover,
     settle,
     setup_room,
 )
@@ -337,7 +351,7 @@ async def test_light_groups_in_area_are_expanded(
     hass.states.async_set(group.entity_id, "on", {"entity_id": [LAMP]})
     await settle(hass, freezer)
     assert hass.states.get(SCENE).state == "Evening"
-    assert hass.config_entries.async_entries(DOMAIN)[0].runtime_data.lights == {
+    assert hass.config_entries.async_entries(DOMAIN)[0].runtime_data.tracked == {
         CEILING,
         LAMP,
     }
@@ -373,14 +387,23 @@ async def test_reload_after_starting_before_home_assistant_is_up(
     assert "Unable to remove unknown job listener" not in caplog.text
 
 
-def lights_ignore_commands(hass: HomeAssistant) -> None:
-    """Make the lights slow: commands are accepted but nothing changes yet."""
+def lights_ignore_commands(hass: HomeAssistant, *slow: str) -> None:
+    """Make lights slow: commands are accepted but nothing changes yet.
 
-    async def ignore(call) -> None:
-        pass
+    All of them, or just those given.
+    """
 
-    hass.services.async_register("light", "turn_on", ignore)
-    hass.services.async_register("light", "turn_off", ignore)
+    async def handle(call: ServiceCall) -> None:
+        for entity_id in cv.ensure_list(call.data["entity_id"]):
+            if slow and entity_id not in slow:
+                hass.states.async_set(
+                    entity_id,
+                    call.service.removeprefix("turn_"),
+                    {"brightness": call.data.get("brightness")},
+                )
+
+    hass.services.async_register("light", "turn_on", handle)
+    hass.services.async_register("light", "turn_off", handle)
 
 
 async def test_slow_lights_dont_undo_a_press(
@@ -425,17 +448,251 @@ async def test_lights_that_never_follow_show_what_they_are_after_the_wait(
     assert hass.states.get(SCENE).state == "Bright"
 
 
-async def test_outside_change_during_the_wait_shows_once_it_ends(
+async def test_change_after_arriving_shows_at_once(
     hass: HomeAssistant, area: str, freezer: FrozenDateTimeFactory
 ) -> None:
     await setup_room(hass, area)
     await call(hass, "apply_default")
-    # Someone changes the lamp before the scene has been confirmed.
+    # The lamp got there, and then someone changed it.
     hass.states.async_set(LAMP, "on", {"brightness": 120})
     await settle(hass, freezer)
-    assert hass.states.get(SCENE).state == "Bright"
+    assert hass.states.get(SCENE).state == "Manual"
+
+
+async def test_change_shows_while_another_light_is_on_its_way(
+    hass: HomeAssistant, area: str, freezer: FrozenDateTimeFactory
+) -> None:
+    await setup_room(hass, area)
+    await call(hass, "apply_default")
+    await settle(hass, freezer)
+    lights_ignore_commands(hass, CEILING)
+    await call(hass, "next")  # Evening; the ceiling is slow to turn off
+    await settle(hass, freezer)
+    assert hass.states.get(SCENE).state == "Evening"
+
+    hass.states.async_set(LAMP, "on", {"brightness": 150})
+    await settle(hass, freezer)
+    assert hass.states.get(SCENE).state == "Manual"
+    # The ceiling isn't someone's change, so not until it's out of time.
+    assert hass.states.get(MODIFIED).attributes["differences"] == [LAMP]
+
+    # Put back, the room is on course for Evening again.
+    hass.states.async_set(LAMP, "on", {"brightness": 80})
+    await settle(hass, freezer)
+    assert hass.states.get(SCENE).state == "Evening"
 
     freezer.tick(APPLY_TIMEOUT)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get(SCENE).state == "Manual"
+    assert hass.states.get(MODIFIED).attributes["differences"] == [CEILING]
+
+
+async def test_press_during_the_wait_steps_on_even_from_manual(
+    hass: HomeAssistant, area: str, freezer: FrozenDateTimeFactory
+) -> None:
+    await setup_room(hass, area)
+    await call(hass, "apply_default")
+    await settle(hass, freezer)
+    lights_ignore_commands(hass, CEILING)
+    await call(hass, "next")  # Evening
+    hass.states.async_set(LAMP, "on", {"brightness": 150})
+    await settle(hass, freezer)
+    assert hass.states.get(SCENE).state == "Manual"
+
+    await call(hass, "next")
+    assert hass.states.get(SCENE).state == "Night"
+
+
+async def test_change_to_a_light_that_was_already_there(
+    hass: HomeAssistant, area: str, freezer: FrozenDateTimeFactory
+) -> None:
+    await setup_room(hass, area)
+    await call(hass, "next")
+    await call(hass, "next")  # Evening: the ceiling is off
+    await settle(hass, freezer)
+    lights_ignore_commands(hass, LAMP)
+    await call(hass, "next")  # Night: still off, so it reports nothing
+
+    hass.states.async_set(CEILING, "on", {"brightness": 255})
+    await settle(hass, freezer)
+    assert hass.states.get(SCENE).state == "Manual"
+
+
+async def test_lights_replaying_quick_presses_dont_mislead(
+    hass: HomeAssistant, area: str, freezer: FrozenDateTimeFactory
+) -> None:
+    """There and back before the lights react: they still go there first."""
+    await setup_room(hass, area)
+    await call(hass, "apply_default")
+    await settle(hass, freezer)
+    lights_ignore_commands(hass)
+    await call(hass, "next")
+    await call(hass, "previous")
+    assert hass.states.get(SCENE).state == "Bright"
+
+    hass.states.async_set(CEILING, "off")  # the first press, arriving late
+    hass.states.async_set(LAMP, "on", {"brightness": 80})
+    await settle(hass, freezer)
+    assert hass.states.get(SCENE).state == "Bright"
+
+
+async def test_unreadable_scene_is_shown_until_the_wait_ends(
+    hass: HomeAssistant, area: str, freezer: FrozenDateTimeFactory
+) -> None:
+    await setup_room(hass, area, **{CONF_SCENES: [BRIGHT, "scene.gone", NIGHT]})
+    await call(hass, "apply_default")
+    await settle(hass, freezer)
+    hass.services.async_register("scene", "turn_on", lambda call: None)
+    await call(hass, "next")
+    await settle(hass, freezer)
+    assert hass.states.get("select.living_room_scene").attributes[
+        "scene_entity_id"
+    ] == ("scene.gone")
+
+    freezer.tick(APPLY_TIMEOUT)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(SCENE).state == "Bright"
+
+
+async def test_light_saved_as_unavailable_is_left_alone(
+    hass: HomeAssistant, area: str, freezer: FrozenDateTimeFactory
+) -> None:
+    await setup_room(hass, area, **{CONF_SCENES: [BRIGHT, STALE]})
+    await call(hass, "apply_default")
+    await call(hass, "next")
+    assert lights(hass)[CEILING] == ("on", 255)
+    freezer.tick(APPLY_TIMEOUT)
+    await settle(hass, freezer)
+    assert hass.states.get(SCENE).state == "Stale"
+
+
+async def test_ladder(hass: HomeAssistant, area: str) -> None:
+    await setup_room(hass, area, **{CONF_WRAP: False, CONF_INCLUDE_OFF: True})
+    seen = []
+    for action in ["next"] * 4 + ["previous"] * 4:
+        await call(hass, action)
+        seen.append(hass.states.get(SCENE).state)
+    assert seen[:4] == ["Bright", "Evening", "Night", "Night"]
+    assert seen[4:] == ["Evening", "Bright", "Off", "Off"]
+
+
+@pytest.mark.parametrize("compare", [True, False])
+async def test_comparing_switches_is_opt_in(
+    hass: HomeAssistant, area: str, freezer: FrozenDateTimeFactory, compare: bool
+) -> None:
+    await setup_room(
+        hass, area, **{CONF_SCENES: [BRIGHT, MOVIE], CONF_COMPARE_SWITCHES: compare}
+    )
+    await call(hass, "apply_default")
+    await call(hass, "next")
+    await settle(hass, freezer)
+    assert hass.states.get(TV).state == "on"
+    assert hass.states.get(SCENE).state == "Movie"
+
+    hass.states.async_set(TV, "off")
+    await settle(hass, freezer)
+    assert hass.states.get(SCENE).state == ("Manual" if compare else "Movie")
+    assert hass.states.get(MODIFIED).attributes["differences"] == (
+        [TV] if compare else []
+    )
+
+
+@pytest.mark.parametrize("compare", [True, False])
+async def test_comparing_covers_is_opt_in(
+    hass: HomeAssistant, area: str, freezer: FrozenDateTimeFactory, compare: bool
+) -> None:
+    await setup_room(
+        hass, area, **{CONF_SCENES: [BRIGHT, MOVIE], CONF_COMPARE_COVERS: compare}
+    )
+    await call(hass, "apply_default")
+    await call(hass, "next")
+    await settle(hass, freezer)
+    assert hass.states.get(BLIND).state == "closed"
+    assert hass.states.get(SCENE).state == "Movie"
+
+    set_cover(hass, 40)
+    await settle(hass, freezer)
+    assert hass.states.get(SCENE).state == ("Manual" if compare else "Movie")
+
+
+async def test_slow_cover(
+    hass: HomeAssistant, area: str, freezer: FrozenDateTimeFactory
+) -> None:
+    await setup_room(
+        hass, area, **{CONF_SCENES: [BRIGHT, MOVIE], CONF_COMPARE_COVERS: True}
+    )
+
+    async def start(call: ServiceCall) -> None:
+        set_cover(hass, 100, "closing")
+
+    hass.services.async_register("cover", "set_cover_position", start)
+    hass.services.async_register("cover", "close_cover", start)
+    await call(hass, "apply_default")
+    await call(hass, "next")
+    for position in (80, 60, 40):  # well past a light's deadline
+        freezer.tick(APPLY_TIMEOUT)
+        set_cover(hass, position, "closing")
+        await settle(hass, freezer)
+        assert hass.states.get(SCENE).state == "Movie"
+
+    set_cover(hass, 40)  # someone stops it
+    await settle(hass, freezer)
+    assert hass.states.get(SCENE).state == "Manual"
+    assert hass.states.get(MODIFIED).attributes["differences"] == [BLIND]
+
+
+async def test_closest_scene_and_scores(
+    hass: HomeAssistant, area: str, freezer: FrozenDateTimeFactory
+) -> None:
+    await setup_room(hass, area)
+    await call(hass, "next")
+    await call(hass, "next")  # Evening
+    await settle(hass, freezer)
+    scene = hass.states.get(SCENE)
+    assert scene.attributes["closest_scene"] == EVENING
+    assert scene.attributes["scores"][EVENING] == 0
+    assert "scores" in scene.state_info["unrecorded_attributes"]
+
+    hass.states.async_set(LAMP, "on", {"brightness": 110})
+    await settle(hass, freezer)
+    scene = hass.states.get(SCENE)
+    assert scene.state == "Manual"
+    assert scene.attributes["closest_scene"] == EVENING
+    scores = scene.attributes["scores"]
+    assert 0 < scores[EVENING] < scores[NIGHT] < scores[BRIGHT]
+
+
+@pytest.mark.parametrize(("option", "expected"), [(True, "Night"), (False, "Bright")])
+async def test_stepping_on_from_the_closest_scene(
+    hass: HomeAssistant,
+    area: str,
+    freezer: FrozenDateTimeFactory,
+    option: bool,
+    expected: str,
+) -> None:
+    await setup_room(hass, area, **{CONF_STEP_FROM_CLOSEST: option})
+    await call(hass, "next")
+    await call(hass, "next")  # Evening
+    await settle(hass, freezer)
+    hass.states.async_set(LAMP, "on", {"brightness": 110})
+    await settle(hass, freezer)
+    await call(hass, "next")
+    assert hass.states.get(SCENE).state == expected
+
+
+async def test_closest_threshold(
+    hass: HomeAssistant, area: str, freezer: FrozenDateTimeFactory
+) -> None:
+    await setup_room(
+        hass, area, **{CONF_STEP_FROM_CLOSEST: True, CONF_CLOSEST_THRESHOLD: 0}
+    )
+    await call(hass, "next")
+    await call(hass, "next")  # Evening
+    await settle(hass, freezer)
+    hass.states.async_set(LAMP, "on", {"brightness": 110})
+    await settle(hass, freezer)
+    assert hass.states.get(SCENE).attributes["closest_scene"] is None
+    await call(hass, "next")  # close to nothing, so the default
+    assert hass.states.get(SCENE).state == "Bright"
